@@ -143,8 +143,8 @@ func TestPlanAddsAMissingDomainOnly(t *testing.T) {
 
 func TestPlanVerifyReportsZohoRefusal(t *testing.T) {
 	provider, calls, _ := serve(t, map[string]string{
-		domainsPath: listed(),
-		domainPath:  ok(`{"domainName":"a.com","verificationStatus":false,"CNAMEVerificationCode":"zb123"}`),
+		domainsPath:                             listed(),
+		domainPath:                              ok(`{"domainName":"a.com","verificationStatus":false,"CNAMEVerificationCode":"zb123"}`),
 		"PUT /api/organization/9/domains/a.com": ok(`{"status":false,"error":"TXT not found"}`),
 	})
 	d := domainConfig()
