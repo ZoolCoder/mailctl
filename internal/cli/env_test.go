@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/zoolcoder/mailctl/internal/config"
+	"github.com/zoolcoder/toolshell/doctor"
 )
 
 // TestMain keeps every test away from the real Keychain and network: lookups
@@ -147,18 +148,18 @@ func TestDoctorReportsCredentialSourcesWithoutValues(t *testing.T) {
 	if err := run([]string{"doctor", "-json", "-config", configPath}, nil, &stdout, &bytes.Buffer{}); err != nil {
 		t.Fatalf("run: %v\n%s", err, stdout.String())
 	}
-	var report doctorReport
+	var report doctor.Report
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
 		t.Fatalf("not json: %v\n%s", err, stdout.String())
 	}
-	got := map[string]doctorCheck{}
+	got := map[string]doctor.Check{}
 	for _, c := range report.Checks {
 		got[c.Name] = c
 	}
-	if c := got["CLOUDFLARE_API_TOKEN"]; c.Status != checkOK || c.Detail != "from env" {
+	if c := got["CLOUDFLARE_API_TOKEN"]; c.Status != doctor.OK || c.Detail != "from env" {
 		t.Errorf("cloudflare credential = %+v", c)
 	}
-	if c := got["PURELYMAIL_API_TOKEN"]; c.Status != checkOK || c.Detail != "from keychain" {
+	if c := got["PURELYMAIL_API_TOKEN"]; c.Status != doctor.OK || c.Detail != "from keychain" {
 		t.Errorf("purelymail credential = %+v", c)
 	}
 	if strings.Contains(stdout.String(), "secret") {
@@ -185,5 +186,47 @@ func writeFile(t *testing.T, path, body string) {
 	}
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Without a home, xdg puts the user config under the temp directory, which is
+// not the user's: a file there is not taken. A relative XDG_CONFIG_HOME is
+// ignored, as the spec says.
+func TestConfigLookupIgnoresTheTempDirAndARelativeXDG(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("MAILCTL_CONFIG", "")
+	t.Setenv("XDG_CONFIG_HOME", "rel")
+	writeFile(t, filepath.Join("rel", "mailctl", "mailctl.yaml"), "version: 1\n")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	writeFile(t, filepath.Join(tmp, "mailctl", "mailctl.yaml"), "version: 1\n")
+
+	t.Setenv("HOME", "")
+	if path, source := resolveConfigPath(""); path != "mailctl.yaml" || source != "" {
+		t.Errorf("no home: got %s from %q, want none", path, source)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if path, source := resolveConfigPath(""); path != "mailctl.yaml" || source != "" {
+		t.Errorf("relative XDG_CONFIG_HOME: got %s from %q, want none", path, source)
+	}
+}
+
+// A generated credential goes only into a state directory no one else can
+// open; one planted with group or other access is refused.
+func TestCredentialFallbackRefusesASharedStateDir(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	if err := os.Mkdir(filepath.Join(state, "mailctl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mcpMode = true
+	t.Cleanup(func() { mcpMode = false })
+	var stderr bytes.Buffer
+	if err := reportFallback(&stderr, map[string]string{"a@test.com": "pw"}); err == nil {
+		t.Fatal("credentials written into a shared directory")
+	}
+	if entries, _ := os.ReadDir(filepath.Join(state, "mailctl")); len(entries) != 0 || strings.Contains(stderr.String(), "pw") {
+		t.Errorf("files %v, stderr %q", entries, stderr.String())
 	}
 }

@@ -2,11 +2,9 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -19,6 +17,7 @@ import (
 	"github.com/zoolcoder/mailctl/internal/plan"
 	"github.com/zoolcoder/mailctl/internal/ui"
 	"github.com/zoolcoder/toolshell/activity"
+	"github.com/zoolcoder/toolshell/guard"
 )
 
 // uiOptions is what the ui command takes from its flags.
@@ -34,7 +33,7 @@ type uiOptions struct {
 // provider APIs are the state. The only thing it writes is the activity log,
 // under the data directory.
 func serveUI(ctx context.Context, runner ui.Planner, opts uiOptions, stdout io.Writer) error {
-	if err := loopbackOnly(opts.addr); err != nil {
+	if err := guard.LoopbackAddr(opts.addr); err != nil {
 		return err
 	}
 	dataDir := opts.dataDir
@@ -74,58 +73,14 @@ func serveUI(ctx context.Context, runner ui.Planner, opts uiOptions, stdout io.W
 		_ = browse(url)
 	}
 
-	server := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		// A plan or audit waits on every provider, so writes get minutes,
-		// not seconds.
-		WriteTimeout:   3 * time.Minute,
-		IdleTimeout:    2 * time.Minute,
-		MaxHeaderBytes: 64 << 10,
-		// Go's net/http special-cases a request whose target is the literal
-		// "*" with method OPTIONS: by default it is answered 200 by an
-		// internal handler before Handler ever sees it, bypassing every
-		// middleware including the Host guard. Disabling it routes that
-		// request through the normal handler chain like anything else.
-		DisableGeneralOptionsHandler: true,
-	}
-	errs := make(chan error, 1)
-	go func() { errs <- server.Serve(listener) }()
-
-	select {
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return server.Shutdown(shutdownCtx)
-	case err := <-errs:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	}
+	// A plan or audit waits on every provider, so writes get minutes, not
+	// seconds.
+	return guard.Serve(ctx, guard.Server(handler, 3*time.Minute), listener)
 }
 
 // liveAudit is the real auditor: a real resolver and a real HTTP fetcher.
 func liveAudit(ctx context.Context, d config.Domain, desired []dns.Record) audit.Report {
 	return audit.Run(ctx, d, desired, audit.NetResolver(), audit.HTTPFetcher())
-}
-
-// loopbackOnly refuses to expose the page — and the provider credentials
-// behind it — to anything but this machine. The page has no login: being
-// unreachable from elsewhere is the only thing that guards it.
-func loopbackOnly(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("-addr %q: %w", addr, err)
-	}
-	if host == "localhost" {
-		return nil
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return nil
-	}
-	return fmt.Errorf("-addr %q is not loopback; the ui has no login and listens on this machine only", addr)
 }
 
 func browse(url string) error {

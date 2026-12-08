@@ -6,6 +6,80 @@ config schema and CLI flags may change between minor versions; anything that
 would break an existing `mailctl.yaml` or a scripted invocation is called out
 under **Breaking**.
 
+## v0.2.0 — 2026-12-09
+
+### Added
+
+- `zoho` provider for Zoho Mail: adds and verifies the domain, enables mail
+  hosting, creates and verifies a DKIM key, and manages mailboxes, aliases and
+  the catch-all. Pick the data centre with `mail.zoho.region`.
+- `gworkspace` provider for Google Workspace: adds and verifies the domain
+  through the Site Verification API and manages users and aliases. DKIM comes
+  from `mail.gworkspace.dkim`, because Google has no API for it.
+- `resend` provider for outbound mail through Resend, like `cfsending`: adds
+  the domain in `mail.resend.region`, publishes its DKIM and bounce records
+  and asks Resend to verify them.
+- New domains on `zoho` and `gworkspace` publish MX only once the provider has
+  verified the domain, so mail is never routed to an inbox that refuses it.
+
+### Changed
+
+- The MCP server, doctor, admin page guard and Keychain lookup now come from
+  toolshell v0.5.0, shared with the other ZoolCoder tools.
+- MCP: a `plan_id` is random, works once, and expires 10 minutes after
+  `mail_plan`. Before, an id could be applied again and again, for as long as
+  its file stayed. Any apply spends it, a failed one too, except a plan that
+  deletes something, which stays for the person to apply. Plans older than a
+  day are removed. Plans saved by an earlier mailctl do not apply: plan again.
+- MCP: every tool call is logged to `$XDG_STATE_HOME/mailctl/mcp-calls.jsonl`.
+  Each line has the tool, its input and whether it worked, never its output.
+- MCP: input holding a line break or a control character is refused, and so
+  is a required string left empty, such as `mail_import` with no `domain`.
+  Control characters that steer a terminal are removed from every reply and
+  error.
+- MCP: for a plan that deletes something, the terminal command in the error is
+  `mailctl apply -plan=<file> ...`, quoted for the shell. The server now finds
+  that case from the refusal itself, not from the word "aborted:" in the
+  error text.
+- MCP: `resources/list` returns an empty list, not "method not found".
+- Ctrl-C or SIGTERM now cancels every command that talks to a provider, not
+  just `ui`. `apply` stops between actions, and the credentials it generated
+  are still stored. The command then exits 1 with an error that says how many
+  actions ran, where before the signal ended it at once. A second Ctrl-C
+  still ends it at once.
+- Without a home directory, `mcp` refuses to start unless `$XDG_STATE_HOME`
+  is an absolute path, so its saved plans never go in a shared folder.
+  Fallback credential files go under the temp directory, not
+  `.local/state/mailctl` in the working directory. A credential is written
+  only into a state directory that no one else can open.
+- `doctor` sizes its name column to the longest check name.
+- `ui -addr` with an address that is not loopback is refused with the message
+  `address "…" is not loopback; the page has no login and listens on this
+  machine only`. An oversized form now gets the reply "request too large".
+- `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` count only when they hold an
+  absolute path, as the XDG spec says. A relative value is ignored.
+- A credential read from the Keychain keeps any trailing newline of its own;
+  only the one `security` adds is removed. A Keychain lookup that hangs gives
+  up after a minute.
+
+### Fixed
+
+- `mailbox add|rm` and `alias add|rm` replaced a symlinked `mailctl.yaml`
+  with a regular file, which cut it off from a dotfiles repository. The edit
+  now writes the file the link points to, and the link stays. The new file
+  is synced to disk before it replaces the old one.
+- `mailbox add` and `alias add` wrote a `${VAR}` reference into the config
+  as given, and loading the config expands it. Through the MCP server, an
+  agent could add a mailbox with `password_env` set to
+  `${CLOUDFLARE_API_TOKEN}` and read the token back from `mail_domains`. These
+  commands now refuse a value holding `${`, and `-password-env` must be a
+  variable name.
+- The Keychain is reached through `/usr/bin/security`, not the first
+  `security` on `PATH`, so a program of that name elsewhere never receives a
+  generated credential.
+- Built with Go 1.26.11, which fixes a crash in the net/http HTTP/1 server
+  (GO-2026-6859).
+
 ## v0.1.3 — 2026-10-13
 
 ### Changed

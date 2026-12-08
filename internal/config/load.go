@@ -24,7 +24,15 @@ func Load(path string, getenv func(string) string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
+	return Parse(data, path, getenv)
+}
 
+// Parse is Load for a config already in memory; path only names it in
+// errors.
+func Parse(data []byte, path string, getenv func(string) string) (Config, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
 	expanded, err := expandEnv(data, getenv)
 	if err != nil {
 		return Config{}, err

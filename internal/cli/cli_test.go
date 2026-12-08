@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1102,6 +1103,23 @@ func TestUICommandContextIsCancelledByInterruptNotTimeout(t *testing.T) {
 	defer cancel()
 	if _, ok := ctx.Deadline(); ok {
 		t.Error("ui's context has a deadline; it must be cancelled by interrupt instead")
+	}
+}
+
+// Ctrl-C cancels every command's context instead of killing the process, so
+// an apply stops between actions and stores the credentials it generated.
+func TestCommandContextIsCancelledByInterrupt(t *testing.T) {
+	for _, command := range []string{"ui", "apply"} {
+		ctx, cancel := commandContext(command)
+		if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: Ctrl-C did not cancel the context", command)
+		}
+		cancel()
 	}
 }
 

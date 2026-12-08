@@ -65,10 +65,8 @@ type Deps struct {
 	// ConfigPath and DataDir are shown on Settings; neither is read here.
 	ConfigPath string
 	DataDir    string
-	// Host is the address the page is served on. When set, a browser must
-	// address the page by it or by a loopback name; see guard.HostAllowed. Empty
-	// skips the Host check, which only a test should want; the cross-origin
-	// check runs either way.
+	// Host is the address the page is served on. A browser must address the
+	// page by it or by a loopback name; see guard.HostAllowed.
 	Host string
 	// Getenv answers whether a provider credential is present. nil means
 	// os.Getenv. Values are never rendered, only their presence.
@@ -134,7 +132,10 @@ func New(deps Deps) (http.Handler, error) {
 	s.mux.HandleFunc("GET /settings", s.settingsPage)
 	s.mux.HandleFunc("GET /robots.txt", robots)
 	s.mux.HandleFunc("GET /", s.notFound)
-	return s, nil
+	// The guard stands in for a login: the page listens on loopback only, so
+	// it refuses a Host that is not this page's (DNS rebinding) and any write
+	// another site starts (CSRF).
+	return guard.Handler(s, guard.Options{Host: deps.Host}), nil
 }
 
 // templateFuncs are mailctl's own; the shell adds icon, the charts and the
@@ -160,6 +161,12 @@ func provider(id string) providerChip {
 		return providerChip{"Cloudflare", "p-amber"}
 	case "ms365":
 		return providerChip{"Microsoft 365", "p-sky"}
+	case "zoho":
+		return providerChip{"Zoho Mail", "p-red"}
+	case "gworkspace":
+		return providerChip{"Google Workspace", "p-green"}
+	case "resend":
+		return providerChip{"Resend", "plain"}
 	}
 	return providerChip{id, "plain"}
 }
@@ -236,30 +243,7 @@ func opChip(op plan.Op) string {
 	return "off"
 }
 
-// ServeHTTP stands in for a login: the page listens on loopback only, so it
-// refuses a Host that is not this page's (DNS rebinding) and any write
-// another site starts (CSRF).
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if s.deps.Host != "" && !guard.HostAllowed(r.Host, s.deps.Host) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && guard.CrossSite(r) {
-		http.Error(w, "cross-origin request refused", http.StatusForbidden)
-		return
-	}
-	toolshell.SetHeaders(w.Header())
-	r.Body = http.MaxBytesReader(w, r.Body, guard.MaxBody)
-	// Handlers read fields with FormValue, which drops a parse error; parse
-	// here so a body over the cap is refused instead of read as empty.
-	if r.Method == http.MethodPost {
-		if err := r.ParseForm(); err != nil {
-			http.Error(w, "bad request", http.StatusRequestEntityTooLarge)
-			return
-		}
-	}
-	s.mux.ServeHTTP(w, r)
-}
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
 
 // --- shared page chrome ----------------------------------------------------
 
