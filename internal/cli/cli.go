@@ -11,11 +11,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/zoolcoder/mailctl/internal/audit"
@@ -31,6 +29,7 @@ import (
 	"github.com/zoolcoder/mailctl/internal/planjson"
 	"github.com/zoolcoder/mailctl/internal/secret"
 	"github.com/zoolcoder/mailctl/internal/worker"
+	tsplan "github.com/zoolcoder/toolshell/plan"
 
 	// Providers register themselves at init time. This is the only place that
 	// names a provider package other than purelymail and ms365, which mailbox
@@ -561,6 +560,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		// channel (e.g. `mailctl apply | tee log`), and a prompt hidden in a
 		// pipe looks like a hang.
 		if err := engine.Confirm(stdin, stderr, built); err != nil {
+			// returned as is: the MCP server keeps a plan whose apply
+			// failed with engine.ErrAborted for a person to run
 			return err
 		}
 	}
@@ -581,16 +582,27 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 
 // commandContext returns the context run's command should execute under.
 // ui is a foreground server an operator leaves open for as long as they're
-// working, so it is cancelled by interrupt (Ctrl-C or a signal from a
-// supervisor), not by a deadline that would kill it out from under them
+// working, so it has no deadline that would kill it out from under them
 // mid-session. Every other command keeps the original 10-minute deadline,
 // since a stuck network call there should eventually give up rather than
-// hang forever.
+// hang forever. Ctrl-C or SIGTERM cancels any of them, so an apply stops
+// between actions and still stores the credentials it generated; a second
+// Ctrl-C kills the process as usual. Under the MCP server a signal is the
+// host stopping the server, so it ends the process as before.
 func commandContext(command string) (context.Context, context.CancelFunc) {
+	var base context.Context
+	var cancelBase context.CancelFunc
 	if command == "ui" {
-		return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		base, cancelBase = context.WithCancel(context.Background())
+	} else {
+		base, cancelBase = context.WithTimeout(context.Background(), 10*time.Minute)
 	}
-	return context.WithTimeout(context.Background(), 10*time.Minute)
+	if mcpMode {
+		return base, cancelBase
+	}
+	ctx, stop := tsplan.Interruptible(base)
+	context.AfterFunc(ctx, stop)
+	return ctx, func() { stop(); cancelBase() }
 }
 
 // buildEngine wires the Cloudflare API client, the optional Worker deployer,

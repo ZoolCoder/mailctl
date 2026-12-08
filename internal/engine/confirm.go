@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -9,6 +10,9 @@ import (
 
 	"github.com/zoolcoder/mailctl/internal/plan"
 )
+
+// ErrAborted is Confirm's answer when the operator did not confirm.
+var ErrAborted = errors.New("aborted")
 
 // Confirm blocks until the operator retypes the affected domain names. It
 // returns immediately when the plan deletes nothing. Mailbox deletion destroys
@@ -36,11 +40,11 @@ func Confirm(in io.Reader, out io.Writer, p plan.Plan) error {
 	// The interactive path always sends a newline; automation should use -yes instead of
 	// piping the domain list.
 	if err != nil {
-		return fmt.Errorf("aborted: confirmation was not read as a complete line (%w)", err)
+		return fmt.Errorf("%w: confirmation was not read as a complete line (%w)", ErrAborted, err)
 	}
 
 	if normaliseDomainList(answer) != expected {
-		return fmt.Errorf("aborted: expected %q", expected)
+		return fmt.Errorf("%w: expected %q", ErrAborted, expected)
 	}
 	return nil
 }

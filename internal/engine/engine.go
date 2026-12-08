@@ -155,6 +155,10 @@ func (e *Engine) planDomain(ctx context.Context, d config.Domain) (plan.Plan, er
 func (e *Engine) Apply(ctx context.Context, p plan.Plan, out io.Writer) error {
 	actions := p.Executable()
 	for i, action := range actions {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("stopped before %s %s %s after %d of %d actions succeeded; every action is idempotent, so rerun to finish: %w",
+				action.Op, action.Domain, action.Resource, i, len(actions), err)
+		}
 		fmt.Fprintf(out, "[%d/%d] %s %s %s: %s\n",
 			i+1, len(actions), action.Op, action.Domain, action.Resource, action.Detail)
 
