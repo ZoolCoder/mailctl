@@ -13,6 +13,7 @@ package configedit
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/zoolcoder/mailctl/internal/config"
@@ -20,8 +21,29 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// envName is what passwordEnv holds: the name of a variable.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// noReference refuses a value holding "${": config.Load expands it, so a
+// reference written here would print the variable, such as a provider
+// token, wherever the config is shown.
+func noReference(values ...string) error {
+	for _, v := range values {
+		if strings.Contains(v, "${") {
+			return fmt.Errorf("%q holds a variable reference; a config edit writes values only", v)
+		}
+	}
+	return nil
+}
+
 // AddMailbox appends a mailbox to a domain.
 func AddMailbox(path, domain, address, passwordEnv string) error {
+	if err := noReference(address); err != nil {
+		return err
+	}
+	if passwordEnv != "" && !envName.MatchString(passwordEnv) {
+		return fmt.Errorf("password env %q is not a variable name", passwordEnv)
+	}
 	return edit(path, func(d *yaml.Node) error {
 		list, err := ensureSequence(d, domain, "mailboxes")
 		if err != nil {
@@ -71,6 +93,9 @@ func RemoveMailbox(path, domain, address string) error {
 
 // AddAlias appends an alias to a domain.
 func AddAlias(path, domain, match string, to []string) error {
+	if err := noReference(append([]string{match}, to...)...); err != nil {
+		return err
+	}
 	return edit(path, func(d *yaml.Node) error {
 		list, err := ensureSequence(d, domain, "aliases")
 		if err != nil {

@@ -526,3 +526,25 @@ func TestEditKeepsASymlinkedConfig(t *testing.T) {
 		t.Errorf("the file the link points to lacks the edit:\n%s", got)
 	}
 }
+
+// An edit writes values as given, and Load expands ${VAR} in them, so a
+// reference written by an edit would print the variable, such as a provider
+// token, wherever the config is shown. passwordEnv names a variable; it is
+// never one.
+func TestEditsRefuseAVariableReference(t *testing.T) {
+	t.Setenv("SECRET_TOKEN", "s3cret")
+	path := write(t)
+	for name, err := range map[string]error{
+		"passwordEnv": AddMailbox(path, "a.com", "sales@a.com", "${SECRET_TOKEN}"),
+		"address":     AddMailbox(path, "a.com", "${SECRET_TOKEN}@a.com", ""),
+		"alias":       AddAlias(path, "a.com", "${SECRET_TOKEN}", []string{"x@a.com"}),
+		"alias to":    AddAlias(path, "a.com", "info", []string{"${SECRET_TOKEN}@a.com"}),
+	} {
+		if err == nil {
+			t.Errorf("%s: a variable reference was written", name)
+		}
+	}
+	if got := read(t, path); got != startingConfig {
+		t.Errorf("config changed:\n%s", got)
+	}
+}
