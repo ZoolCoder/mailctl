@@ -411,12 +411,12 @@ func TestCommitPreservesFilePermissionsAndLeavesNoTempFile(t *testing.T) {
 		t.Fatalf("AddMailbox: want an error for an unknown domain")
 	}
 
-	leftovers, err := filepath.Glob(filepath.Join(dir, "*.tmp-*"))
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("glob: %v", err)
+		t.Fatalf("read dir: %v", err)
 	}
-	if len(leftovers) != 0 {
-		t.Errorf("temp files left behind: %v", leftovers)
+	if len(entries) != 1 {
+		t.Errorf("temp files left behind: %v", entries)
 	}
 }
 
@@ -499,5 +499,30 @@ func TestExampleConfigRoundTripsWithCommentsIntact(t *testing.T) {
 	}
 	if _, err := loadForTest(examplePath); err != nil {
 		t.Fatalf("re-encoded example config no longer loads: %v\n%s", err, rendered)
+	}
+}
+
+// A mailctl.yaml that is a symlink, as a dotfiles manager makes it, stays a
+// link: the edit lands in the file it points to.
+func TestEditKeepsASymlinkedConfig(t *testing.T) {
+	real := write(t)
+	link := filepath.Join(t.TempDir(), "mailctl.yaml")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	if err := AddMailbox(link, "a.com", "sales@a.com", "SALES_PW"); err != nil {
+		t.Fatalf("AddMailbox: %v", err)
+	}
+
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatalf("lstat: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the edit replaced the symlink with a regular file (mode %v)", info.Mode())
+	}
+	if got := read(t, real); !strings.Contains(got, "sales@a.com") {
+		t.Errorf("the file the link points to lacks the edit:\n%s", got)
 	}
 }

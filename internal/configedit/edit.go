@@ -13,10 +13,10 @@ package configedit
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/zoolcoder/mailctl/internal/config"
+	"github.com/zoolcoder/toolshell/fsutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -172,44 +172,17 @@ func edit(path string, mutate func(domain *yaml.Node) error, domainName string) 
 	return commit(path, domainName, []byte(out.String()), info.Mode().Perm())
 }
 
-// commit validates rendered before path is ever touched: it writes rendered
-// to a sibling temp file, confirms that file still loads through
-// config.Load, and only then renames it over path. A rejected edit leaves
-// path byte-identical to before the call. The rename is also what makes the
-// replacement atomic and permission-preserving: os.WriteFile in place would
-// truncate path directly, follow a symlink at path into whatever it points
-// to, and leave a half-written file behind if interrupted.
+// commit validates rendered before path is touched, so a rejected edit
+// leaves path byte-identical to before the call. Then fsutil.WriteFile
+// replaces the file atomically with its mode kept, and when path is a
+// symlink, as a dotfiles manager makes it, it replaces the file the link
+// names and the link stays.
 func commit(path, domainName string, rendered []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create temp config near %s: %w", path, err)
-	}
-	tmpPath := tmp.Name()
-	// Best-effort cleanup, and a no-op once the rename below succeeds. A failure
-	// to remove leaves a stray temp file beside the config, which is worth
-	// neither failing the edit nor masking the error that got us here.
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	if _, err := tmp.Write(rendered); err != nil {
-		// The write error is the one worth reporting; a close failure on a file
-		// that is about to be removed adds nothing.
-		_ = tmp.Close()
-		return fmt.Errorf("write temp config %s: %w", tmpPath, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write temp config %s: %w", tmpPath, err)
-	}
-	if err := os.Chmod(tmpPath, mode); err != nil {
-		return fmt.Errorf("set permissions on temp config %s: %w", tmpPath, err)
-	}
-
-	if _, err := config.Load(tmpPath, os.Getenv); err != nil {
+	if _, err := config.Parse(rendered, path, os.Getenv); err != nil {
 		return fmt.Errorf("edit to domain %s would leave %s unloadable, so it was not written: %w",
 			domainName, path, err)
 	}
-
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := fsutil.WriteFile(path, rendered, mode); err != nil {
 		return fmt.Errorf("replace config %s: %w", path, err)
 	}
 	return nil
