@@ -2,20 +2,16 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
-	"os"
-	"os/exec"
 	"slices"
 	"time"
 
 	"github.com/zoolcoder/mailctl/internal/cfapi"
 	"github.com/zoolcoder/mailctl/internal/config"
 	"github.com/zoolcoder/mailctl/internal/mail/purelymail"
-	"github.com/zoolcoder/mailctl/internal/planjson"
+	"github.com/zoolcoder/toolshell/doctor"
 )
 
 // The network checks are reached through these so tests stay offline.
@@ -33,24 +29,6 @@ var (
 	}
 )
 
-const (
-	checkOK   = "ok"
-	checkWarn = "warn"
-	checkFail = "fail"
-)
-
-type doctorCheck struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Detail string `json:"detail"`
-}
-
-type doctorReport struct {
-	SchemaVersion int           `json:"schemaVersion"`
-	Version       string        `json:"version"`
-	Checks        []doctorCheck `json:"checks"`
-}
-
 // runDoctor checks everything mailctl needs before it can plan: the binary,
 // the config, each credential and where it came from, and the provider APIs.
 // It reads only; no check changes provider state.
@@ -58,17 +36,14 @@ func runDoctor(cfgPath, cfgSource string, asJSON bool, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	report := doctorReport{SchemaVersion: planjson.SchemaVersion, Version: buildVersion()}
-	add := func(name, status, detail string) {
-		report.Checks = append(report.Checks, doctorCheck{Name: name, Status: status, Detail: detail})
-	}
+	report := doctor.New(buildVersion())
+	add := report.Add
 
-	status, detail := binaryStatus()
-	add("binary", status, detail)
+	report.AddCheck(doctor.Binary("mailctl"))
 	if keychainAvailable() {
-		add("keychain", checkOK, "available, service mailctl")
+		add("keychain", doctor.OK, "available, service mailctl")
 	} else {
-		add("keychain", checkWarn, "not available; credentials come from the environment only")
+		add("keychain", doctor.Warn, "not available; credentials come from the environment only")
 	}
 
 	cfg, ok := doctorConfig(cfgPath, cfgSource, add)
@@ -80,53 +55,26 @@ func runDoctor(cfgPath, cfgSource string, asJSON bool, stdout io.Writer) error {
 				zone = d.Name
 			}
 			if err := lookupNS(ctx, zone); err != nil {
-				add("dns "+zone, checkFail, err.Error())
+				add("dns "+zone, doctor.Fail, err.Error())
 			} else {
-				add("dns "+zone, checkOK, "NS records resolve")
+				add("dns "+zone, doctor.OK, "NS records resolve")
 			}
 		}
 	}
-
-	if asJSON {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
-			return err
-		}
-	} else {
-		for _, c := range report.Checks {
-			fmt.Fprintf(stdout, "%-4s  %-28s %s\n", c.Status, c.Name, c.Detail)
-		}
-	}
-	if slices.ContainsFunc(report.Checks, func(c doctorCheck) bool { return c.Status == checkFail }) {
-		return errors.New("doctor found problems")
-	}
-	return nil
-}
-
-func binaryStatus() (string, string) {
-	self, err := os.Executable()
-	if err != nil {
-		return checkWarn, err.Error()
-	}
-	onPath, err := exec.LookPath("mailctl")
-	if err != nil {
-		return checkWarn, self + " (mailctl is not on PATH)"
-	}
-	return checkOK, self + " (PATH: " + onPath + ")"
+	return report.Write(stdout, asJSON)
 }
 
 func doctorConfig(cfgPath, cfgSource string, add func(name, status, detail string)) (config.Config, bool) {
 	if cfgSource == "" {
-		add("config", checkFail, errNoConfig().Error())
+		add("config", doctor.Fail, errNoConfig().Error())
 		return config.Config{}, false
 	}
 	cfg, err := config.Load(cfgPath, getenv)
 	if err != nil {
-		add("config", checkFail, err.Error())
+		add("config", doctor.Fail, err.Error())
 		return config.Config{}, false
 	}
-	add("config", checkOK, fmt.Sprintf("%s (from %s), %d domain(s)", cfgPath, cfgSource, len(cfg.Domains)))
+	add("config", doctor.OK, fmt.Sprintf("%s (from %s), %d domain(s)", cfgPath, cfgSource, len(cfg.Domains)))
 	return cfg, true
 }
 
@@ -136,9 +84,9 @@ func doctorCredentials(ctx context.Context, cfg config.Config, add func(name, st
 	credential := func(name string) string {
 		value, source := lookupCredential(name)
 		if value == "" {
-			add(name, checkFail, "set nowhere: export it or store it in the Keychain")
+			add(name, doctor.Fail, "set nowhere: export it or store it in the Keychain")
 		} else {
-			add(name, checkOK, "from "+source)
+			add(name, doctor.OK, "from "+source)
 		}
 		return value
 	}
@@ -175,9 +123,9 @@ func doctorCredentials(ctx context.Context, cfg config.Config, add func(name, st
 				continue
 			}
 			if value, source := lookupCredential(m.PasswordEnv); value == "" {
-				add(m.PasswordEnv, checkWarn, m.Address+": set nowhere")
+				add(m.PasswordEnv, doctor.Warn, m.Address+": set nowhere")
 			} else {
-				add(m.PasswordEnv, checkOK, m.Address+": from "+source)
+				add(m.PasswordEnv, doctor.OK, m.Address+": from "+source)
 			}
 		}
 	}
@@ -185,10 +133,10 @@ func doctorCredentials(ctx context.Context, cfg config.Config, add func(name, st
 
 func apiCheck(add func(name, status, detail string), name string, err error) {
 	if err != nil {
-		add(name, checkFail, err.Error())
+		add(name, doctor.Fail, err.Error())
 		return
 	}
-	add(name, checkOK, "token accepted")
+	add(name, doctor.OK, "token accepted")
 }
 
 func usesProvider(cfg config.Config, provider string) bool {

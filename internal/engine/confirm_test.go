@@ -49,6 +49,20 @@ func TestConfirmRejectsAnythingElse(t *testing.T) {
 	}
 }
 
+// A refusal is ErrAborted, so the MCP server can tell it from a failure, and
+// its text still starts "aborted:" for the person reading it.
+func TestConfirmRefusalIsErrAborted(t *testing.T) {
+	for answer, want := range map[string]string{
+		"no\n":        `aborted: expected "a.com,b.com"`,
+		"a.com,b.com": "aborted: confirmation was not read as a complete line (EOF)",
+	} {
+		err := Confirm(strings.NewReader(answer), &strings.Builder{}, destructivePlan())
+		if !errors.Is(err, ErrAborted) || err.Error() != want {
+			t.Errorf("answer %q: %v, want ErrAborted with %q", answer, err, want)
+		}
+	}
+}
+
 func TestConfirmSkipsPromptWhenNothingIsDeleted(t *testing.T) {
 	var p plan.Plan
 	p.Add(plan.Action{Op: plan.OpCreate, Resource: "mailbox", Domain: "a.com", Detail: "create new@a.com"})

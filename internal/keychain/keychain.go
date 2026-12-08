@@ -4,11 +4,14 @@
 package keychain
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
 	"strings"
+
+	tskeychain "github.com/zoolcoder/toolshell/keychain"
 )
 
 // Service is the Keychain service every mailctl item is stored under.
@@ -23,16 +26,14 @@ func Available() bool {
 	return err == nil
 }
 
-// Get returns the item stored under account, or false when there is none.
+// Get returns the item stored under account, or false when there is none or
+// the Keychain does not answer within a minute.
 func Get(account string) (string, bool) {
 	if !Available() {
 		return "", false
 	}
-	out, err := exec.Command("security", "find-generic-password", "-s", Service, "-a", account, "-w").Output()
-	if err != nil {
-		return "", false
-	}
-	return strings.TrimRight(string(out), "\n"), true
+	value, err := tskeychain.Get(context.Background(), Service, account, tskeychain.DefaultTimeout)
+	return value, err == nil
 }
 
 // Set stores value under account, replacing any item already there. The

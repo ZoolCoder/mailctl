@@ -275,6 +275,27 @@ func TestApplyReportsProgressBeforeFailing(t *testing.T) {
 	}
 }
 
+// Ctrl-C cancels the context: the action in flight finishes or fails, and
+// no further action starts.
+func TestApplyStopsBetweenActionsWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	registerFake(t, "fake", &fakeMail{name: "fake", actions: []plan.Action{
+		{Op: plan.OpCreate, Resource: "domain", Domain: "a.com", Provider: "fake", Detail: "ok",
+			Do: func(context.Context) error { cancel(); return nil }},
+		{Op: plan.OpCreate, Resource: "mailbox", Domain: "a.com", Provider: "fake", Detail: "never",
+			Do: func(context.Context) error { t.Error("an action ran after the cancel"); return nil }},
+	},
+		notes: []string{}})
+
+	e := New(cfg("fake"), &fakeDNS{}, nil, mail.Deps{}, Options{Secrets: secret.NewResolver(nil)})
+	p, _ := e.Plan(context.Background())
+
+	err := e.Apply(ctx, p, &strings.Builder{})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "1 of 2") {
+		t.Errorf("Apply = %v, want context.Canceled naming 1 of 2", err)
+	}
+}
+
 func TestApplyFailureNamesProviderAndDetail(t *testing.T) {
 	registerFake(t, "fake", &fakeMail{name: "fake", actions: []plan.Action{
 		{Op: plan.OpCreate, Resource: "mailbox", Domain: "a.com", Provider: "fake", Detail: "create box@a.com",

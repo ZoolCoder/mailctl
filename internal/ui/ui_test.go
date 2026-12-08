@@ -85,7 +85,6 @@ type harness struct {
 	srv    *httptest.Server
 	client *http.Client
 	fake   *fakePlanner
-	server *Server
 	log    *activity.Log
 }
 
@@ -107,10 +106,9 @@ func newHarness(t *testing.T, p Planner) *harness {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	s := handler.(*Server)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	h := &harness{t: t, srv: srv, client: &http.Client{}, server: s, log: log}
+	h := &harness{t: t, srv: srv, client: &http.Client{}, log: log}
 	if f, ok := p.(*fakePlanner); ok {
 		h.fake = f
 	}
@@ -420,6 +418,20 @@ func TestForeignHostIsForbidden(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("Host %q: status %d, want %d", host, rec.Code, want)
 		}
+	}
+}
+
+// With no Host given, only loopback names pass: the guard is always on.
+func TestForeignHostIsForbiddenWithoutAHost(t *testing.T) {
+	handler, err := New(Deps{Planner: &fakePlanner{}, Audit: fakeAudit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "http://evil.example/", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("status %d, want 403", rec.Code)
 	}
 }
 

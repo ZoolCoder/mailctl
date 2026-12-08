@@ -13,6 +13,7 @@ import (
 
 	"github.com/zoolcoder/mailctl/internal/keychain"
 	"github.com/zoolcoder/mailctl/internal/secret"
+	"github.com/zoolcoder/toolshell/xdg"
 )
 
 // The Keychain is reached through these so tests never touch the real one.
@@ -59,37 +60,32 @@ func lookupCredential(name string) (string, string) {
 // ~/.config/mailctl/mailctl.yaml). source is "" when none of them exists, and
 // the path is then ./mailctl.yaml so the load error names a real place.
 func resolveConfigPath(explicit string) (path, source string) {
-	if explicit != "" {
-		return explicit, "-config"
+	path, source = xdg.FindConfig("mailctl", "MAILCTL_CONFIG", explicit)
+	switch source {
+	case xdg.FromFlag:
+		return path, "-config"
+	case xdg.FromEnv:
+		return path, "MAILCTL_CONFIG"
+	case xdg.FromUser:
+		// without a home, xdg looks under the temp directory, which is not
+		// the user's
+		if userConfigPath() == "" {
+			return "mailctl.yaml", ""
+		}
+	case xdg.FromDefault:
+		return "mailctl.yaml", ""
 	}
-	if p := os.Getenv("MAILCTL_CONFIG"); p != "" {
-		return p, "MAILCTL_CONFIG"
-	}
-	if fileExists("mailctl.yaml") {
-		return "mailctl.yaml", "working directory"
-	}
-	if p := userConfigPath(); p != "" && fileExists(p) {
-		return p, "user config"
-	}
-	return "mailctl.yaml", ""
+	return path, source
 }
 
 // userConfigPath is the per-user config location, "" without a home.
 func userConfigPath() string {
-	dir := os.Getenv("XDG_CONFIG_HOME")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
+	if !filepath.IsAbs(os.Getenv("XDG_CONFIG_HOME")) {
+		if home, err := os.UserHomeDir(); err != nil || home == "" {
 			return ""
 		}
-		dir = filepath.Join(home, ".config")
 	}
-	return filepath.Join(dir, "mailctl", "mailctl.yaml")
-}
-
-func fileExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
+	return filepath.Join(xdg.ConfigDir("mailctl"), "mailctl.yaml")
 }
 
 // errNoConfig explains the lookup order when no config was found anywhere.
@@ -148,7 +144,7 @@ func reportFallback(stderr io.Writer, generated map[string]string) error {
 		return secret.ReportTo(stderr, generated)
 	}
 	dir := stateDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := privateDir(dir); err != nil {
 		return fmt.Errorf("generated %d credential(s) but could not store them: %w", len(generated), err)
 	}
 	path := filepath.Join(dir, "secrets-"+time.Now().UTC().Format("20060102T150405.000000000")+".txt")
@@ -159,16 +155,26 @@ func reportFallback(stderr io.Writer, generated map[string]string) error {
 	return nil
 }
 
-// stateDir holds saved plans and fallback credential files:
-// $XDG_STATE_HOME/mailctl, default ~/.local/state/mailctl.
-func stateDir() string {
-	dir := os.Getenv("XDG_STATE_HOME")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".local", "state")
+// privateDir makes dir if needed and refuses one that is a symlink or that
+// another user could open, such as one planted in a shared temp directory,
+// where the state directory goes when there is no home.
+func privateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
 	}
-	return filepath.Join(dir, "mailctl")
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("%s must be a directory only you can open (mode 0700)", dir)
+	}
+	return nil
 }
+
+// stateDir holds saved plans, the MCP call log and fallback credential
+// files: $XDG_STATE_HOME/mailctl, default ~/.local/state/mailctl.
+func stateDir() string { return xdg.StateDir("mailctl") }
 
 func sortedAccounts(m map[string]string) []string {
 	keys := make([]string, 0, len(m))
