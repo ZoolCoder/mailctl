@@ -54,7 +54,7 @@ the plugin registers the server for Claude Code.
 | `mail_plan` | read | The plan as JSON, saved under `$XDG_STATE_HOME/mailctl/plans/`. Returns a `plan_id`.
 | `mail_audit` | read | Live DNS and deliverability per domain, as `audit -json`.
 | `mail_import` | read | A config block from live provider state.
-| `mail_apply` | write | Applies the plan with that `plan_id`. Refuses on drift and on any deletion.
+| `mail_apply` | write | Applies the plan with that `plan_id`, once and within 10 minutes. Refuses on drift and on any deletion.
 | `mailbox_add`, `alias_add` | write | Edit the config only.
 | `mailbox_rm`, `alias_rm` | write | Edit the config only. The objects stay at the provider.
 | `apppass_create` | write | The credential goes to the Keychain; the reply names where.
@@ -62,7 +62,9 @@ the plugin registers the server for Claude Code.
 
 Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`,
 `idempotentHint`), so a host can ask before each write. The skills are also
-served as MCP prompts.
+served as MCP prompts. Every call is logged to
+`$XDG_STATE_HOME/mailctl/mcp-calls.jsonl`. Each line has the tool, its input
+and whether it worked, never its output.
 
 === What an agent cannot do
 
