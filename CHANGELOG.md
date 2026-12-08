@@ -6,7 +6,7 @@ config schema and CLI flags may change between minor versions; anything that
 would break an existing `mailctl.yaml` or a scripted invocation is called out
 under **Breaking**.
 
-## Unreleased
+## v0.2.0 — 2026-12-09
 
 ### Added
 
@@ -77,6 +77,8 @@ under **Breaking**.
 - The Keychain is reached through `/usr/bin/security`, not the first
   `security` on `PATH`, so a program of that name elsewhere never receives a
   generated credential.
+- Built with Go 1.26.11, which fixes a crash in the net/http HTTP/1 server
+  (GO-2026-6859).
 
 ## v0.1.3 — 2026-10-13
 
